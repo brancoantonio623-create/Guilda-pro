@@ -42,6 +42,63 @@ app.get('/api/ff-player/:uid', requireAuth, async (req, res) => {
         const playerInfo = await ffapi.getPlayerInfo(req.params.uid);
         res.json({ sucesso: true, nome: playerInfo.nickname, rank: playerInfo.rank || 'Sem Rank', nivel: playerInfo.level || 0 });
     } catch (error) {
+const express = require('express');
+const session = require('express-session');
+const bcrypt = require('bcryptjs');
+const path = require('path');
+const db = require('./db');
+const { FreeFireAPI } = require('shan-ffapi');
+
+const ffapi = new FreeFireAPI();
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.use(session({
+    secret: 'guilda-pro-secret-key-2026',
+    resave: false,
+    saveUninitialized: true,
+    cookie: { secure: false, maxAge: 24 * 60 * 60 * 1000 }
+}));
+
+const requireAuth = (req, res, next) => {
+    if (req.session.userId) next();
+    else res.status(401).json({ erro: 'Não autorizado' });
+};
+
+app.post('/api/login', (req, res) => {
+    const { login, senha } = req.body;
+    db.get(`SELECT * FROM oficiais WHERE login = ?`, [login], (err, user) => {
+        if (err || !user || !bcrypt.compareSync(senha, user.senha_hash)) {
+            return res.status(401).json({ erro: 'Login inválido' });
+        }
+        req.session.userId = user.id; 
+        req.session.login = user.login; 
+        req.session.papel = user.papel;
+        res.json({ sucesso: true, login: user.login, papel: user.papel });
+    });
+});
+
+app.post('/api/logout', (req, res) => { req.session.destroy(); res.json({ sucesso: true }); });
+app.get('/api/me', (req, res) => { 
+    if (req.session.userId) res.json({ logado: true, login: req.session.login }); 
+    else res.json({ logado: false }); 
+});
+
+// API FREE FIRE
+app.get('/api/ff-player/:uid', requireAuth, async (req, res) => {
+    try {
+        const profile = await ffapi.getPlayerProfile(req.params.uid);
+        res.json({ 
+            sucesso: true, 
+            nome: profile.basicinfo.nickname, 
+            rank: profile.rankingleaderboardpos?.rank || 'Sem Rank', 
+            nivel: profile.basicinfo.level || 0 
+        });
+    } catch (error) {
         res.status(404).json({ sucesso: false, erro: 'Jogador não encontrado ou API offline.' });
     }
 });
