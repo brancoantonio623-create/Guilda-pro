@@ -37,12 +37,3 @@ if (countAdmin === 0) {
 }
 
 module.exports = db;
-
-    db.get(`SELECT count(*) as count FROM oficiais`, (err, row) => {
-        if (row.count === 0) {
-            const hash = bcrypt.hashSync('admin123', 10);
-            db.run(`INSERT INTO oficiais (login, senha_hash, papel) VALUES (?, ?, ?)`, ['admin', hash, 'lider']);
-        }
-    });
-});
-module.exports = db;
