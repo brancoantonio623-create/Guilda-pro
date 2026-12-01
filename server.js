@@ -45,25 +45,29 @@ app.get('/api/me', (req, res) => {
     else res.json({ logado: false }); 
 });
 
-// API FREE FIRE - nativa via fetch
+// API FREE FIRE - Região BR
 app.get('/api/ff-player/:uid', requireAuth, async (req, res) => {
     try {
         const uid = req.params.uid;
-        const response = await fetch(`https://ff.garena.com/api/account/get?uid=${uid}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' }
+        const response = await fetch(`https://ff-api.com/api/player/br/${uid}`, {
+            method: 'GET',
+            headers: { 
+                'Accept': 'application/json',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+            }
         });
         
-        if (!response.ok) throw new Error('API fora do ar');
-        
+        if (!response.ok) throw new Error('API retornou erro');
+
         const data = await response.json();
         
-        if (!data || !data.data || !data.data.nickname) {
-            return res.status(404).json({ sucesso: false, erro: 'Jogador não encontrado.' });
+        if (!data || data.status !== 'success' || !data.data || !data.data.name) {
+            return res.status(404).json({ sucesso: false, erro: 'Jogador não encontrado no servidor BR.' });
         }
 
         res.json({ 
             sucesso: true, 
-            nome: data.data.nickname, 
+            nome: data.data.name, 
             rank: data.data.rank || 'Sem Rank', 
             nivel: data.data.level || 0 
         });
