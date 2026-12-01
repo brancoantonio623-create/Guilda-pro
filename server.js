@@ -1,18 +1,171 @@
-const express=require('express'),session=require('express-session'),bcrypt=require('bcryptjs'),path=require('path'),db=require('./db'),app=express(),PORT=process.env.PORT||3000;
-app.use(express.json());app.use(express.urlencoded({extended:true}));app.use(express.static(path.join(__dirname,'public')));
-app.use(session({secret:'guilda-pro-secret',resave:false,saveUninitialized:true,cookie:{secure:false,maxAge:86400000}}));
-const auth=(req,res,next)=>req.session.userId?next():res.status(401).json({erro:'Não autorizado'});
-app.post('/api/login',(req,res)=>{try{const u=db.prepare('SELECT * FROM oficiais WHERE login=?').get(req.body.login);if(!u||!bcrypt.compareSync(req.body.senha,u.senha_hash))return res.status(401).json({erro:'Login inválido'});req.session.userId=u.id;req.session.login=u.login;res.json({sucesso:true,login:u.login});}catch(e){res.status(500).json({erro:e.message});}});
-app.post('/api/logout',(req,res)=>{req.session.destroy();res.json({sucesso:true});});app.get('/api/me',(req,res)=>req.session.userId?res.json({logado:true,login:req.session.login}):res.json({logado:false}));
-app.get('/api/ff-player/:uid',auth,async(req,res)=>{try{const{FreeFireAPI}=require('shan-ffapi');const p=await new FreeFireAPI().getPlayerProfile(req.params.uid);res.json({sucesso:true,nome:p.basicinfo.nickname,rank:p.rankingleaderboardpos?.rank||'Sem Rank',nivel:p.basicinfo.level||0});}catch(e){res.status(404).json({sucesso:false,erro:'API offline.'});}});
-app.get('/api/membros',auth,(req,res)=>{try{res.json(db.prepare('SELECT * FROM membros ORDER BY nome ASC').all());}catch(e){res.status(500).json({erro:e.message});}});
-app.post('/api/membros',auth,(req,res)=>{try{const i=db.prepare('INSERT INTO membros(nome,id_jogo,funcao)VALUES(?,?,?)').run(req.body.nome,req.body.id_jogo,req.body.funcao||'membro');res.json({sucesso:true,id:i.lastInsertRowid});}catch(e){res.status(500).json({erro:e.message});}});
-app.delete('/api/membros/:id',auth,(req,res)=>{try{db.prepare('DELETE FROM membros WHERE id=?').run(req.params.id);res.json({sucesso:true});}catch(e){res.status(500).json({erro:e.message});}});
-app.get('/api/atividades',auth,(req,res)=>{try{res.json(db.prepare('SELECT * FROM atividades ORDER BY data DESC').all());}catch(e){res.status(500).json({erro:e.message});}});
-app.post('/api/atividades',auth,(req,res)=>{try{const{tipo,data,descricao,resultado,participacoes}=req.body;const i=db.prepare('INSERT INTO atividades(tipo,data,descricao,resultado,criado_por)VALUES(?,?,?,?,?)').run(tipo,data,descricao,resultado,req.session.userId),id=i.lastInsertRowid;const regras=db.prepare('SELECT * FROM pontuacao_regras WHERE tipo_atividade=?').all(tipo),map={};regras.forEach(r=>map[r.acontecimento]=r.pontos);const ins=db.prepare('INSERT INTO participacao(atividade_id,membro_id,presenca,kills,pontos_ganhos)VALUES(?,?,?,?,?)');db.transaction((ps)=>{for(const p of ps){let pts=p.presenca?(map['presenca']||0):(map['ausencia']||0);if(p.kills)pts+=(p.kills*(map['kill']||0));if(resultado==='vitoria'&&p.presenca)pts+=(map['vitoria']||0);else if(resultado==='derrota'&&p.presenca)pts+=(map['derrota']||0);ins.run(id,p.membro_id,p.presenca?1:0,p.kills||0,pts);}})(participacoes);res.json({sucesso:true,id});}catch(e){res.status(500).json({erro:e.message});}});
-app.get('/api/ranking',auth,(req,res)=>{try{res.json(db.prepare('SELECT m.id,m.nome,m.funcao,COALESCE(SUM(p.pontos_ganhos),0)as total_pontos FROM membros m LEFT JOIN participacao p ON m.id=p.membro_id GROUP BY m.id ORDER BY total_pontos DESC').all());}catch(e){res.status(500).json({erro:e.message});}});
-app.get('/api/regras',auth,(req,res)=>{try{res.json(db.prepare('SELECT * FROM pontuacao_regras ORDER BY tipo_atividade').all());}catch(e){res.status(500).json({erro:e.message});}});
-app.put('/api/regras/:id',auth,(req,res)=>{try{db.prepare('UPDATE pontuacao_regras SET pontos=? WHERE id=?').run(req.body.pontos,req.params.id);res.json({sucesso:true});}catch(e){res.status(500).json({erro:e.message});}});
-app.get('/api/avisos',auth,(req,res)=>{try{res.json(db.prepare('SELECT * FROM avisos ORDER BY data DESC').all());}catch(e){res.status(500).json({erro:e.message});}});
-app.post('/api/avisos',auth,(req,res)=>{try{db.prepare('INSERT INTO avisos(texto)VALUES(?)').run(req.body.texto);res.json({sucesso:true});}catch(e){res.status(500).json({erro:e.message});}});
-app.listen(PORT,()=>console.log('Rodando na porta '+PORT));
+const express = require('express');
+const session = require('express-session');
+const bcrypt = require('bcryptjs');
+const path = require('path');
+const db = require('./db');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.use(session({
+    secret: 'guilda-pro-secret-key-2026',
+    resave: false,
+    saveUninitialized: true,
+    cookie: { secure: false, maxAge: 24 * 60 * 60 * 1000 }
+}));
+
+const requireAuth = (req, res, next) => {
+    if (req.session.userId) next();
+    else res.status(401).json({ erro: 'Não autorizado' });
+};
+
+app.post('/api/login', (req, res) => {
+    const { login, senha } = req.body;
+    try {
+        const user = db.prepare('SELECT * FROM oficiais WHERE login = ?').get(login);
+        if (!user || !bcrypt.compareSync(senha, user.senha_hash)) {
+            return res.status(401).json({ erro: 'Login inválido' });
+        }
+        req.session.userId = user.id; 
+        req.session.login = user.login; 
+        req.session.papel = user.papel;
+        res.json({ sucesso: true, login: user.login, papel: user.papel });
+    } catch (e) {
+        res.status(500).json({ erro: e.message });
+    }
+});
+
+app.post('/api/logout', (req, res) => { req.session.destroy(); res.json({ sucesso: true }); });
+app.get('/api/me', (req, res) => { 
+    if (req.session.userId) res.json({ logado: true, login: req.session.login }); 
+    else res.json({ logado: false }); 
+});
+
+// API FREE FIRE - nativa via fetch
+app.get('/api/ff-player/:uid', requireAuth, async (req, res) => {
+    try {
+        const uid = req.params.uid;
+        const response = await fetch(`https://ff.garena.com/api/account/get?uid=${uid}`, {
+            headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' }
+        });
+        
+        if (!response.ok) throw new Error('API fora do ar');
+        
+        const data = await response.json();
+        
+        if (!data || !data.data || !data.data.nickname) {
+            return res.status(404).json({ sucesso: false, erro: 'Jogador não encontrado.' });
+        }
+
+        res.json({ 
+            sucesso: true, 
+            nome: data.data.nickname, 
+            rank: data.data.rank || 'Sem Rank', 
+            nivel: data.data.level || 0 
+        });
+    } catch (error) {
+        res.status(404).json({ sucesso: false, erro: 'API offline. Digite manualmente.' });
+    }
+});
+
+app.get('/api/membros', requireAuth, (req, res) => {
+    try {
+        const rows = db.prepare('SELECT * FROM membros ORDER BY nome ASC').all();
+        res.json(rows);
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.post('/api/membros', requireAuth, (req, res) => {
+    const { nome, id_jogo, funcao } = req.body;
+    try {
+        const info = db.prepare('INSERT INTO membros (nome, id_jogo, funcao) VALUES (?, ?, ?)').run(nome, id_jogo, funcao || 'membro');
+        res.json({ sucesso: true, id: info.lastInsertRowid });
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.delete('/api/membros/:id', requireAuth, (req, res) => {
+    try {
+        db.prepare('DELETE FROM membros WHERE id = ?').run(req.params.id);
+        res.json({ sucesso: true });
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.get('/api/atividades', requireAuth, (req, res) => {
+    try {
+        const rows = db.prepare('SELECT * FROM atividades ORDER BY data DESC').all();
+        res.json(rows);
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.post('/api/atividades', requireAuth, (req, res) => {
+    const { tipo, data, descricao, resultado, participacoes } = req.body;
+    try {
+        const info = db.prepare('INSERT INTO atividades (tipo, data, descricao, resultado, criado_por) VALUES (?, ?, ?, ?, ?)').run(tipo, data, descricao, resultado, req.session.userId);
+        const atividadeId = info.lastInsertRowid;
+        
+        const regras = db.prepare('SELECT * FROM pontuacao_regras WHERE tipo_atividade = ?').all(tipo);
+        const regraMap = {}; regras.forEach(r => regraMap[r.acontecimento] = r.pontos);
+        
+        const insertPart = db.prepare('INSERT INTO participacao (atividade_id, membro_id, presenca, kills, pontos_ganhos) VALUES (?, ?, ?, ?, ?)');
+        
+        const transaction = db.transaction((parts) => {
+            for (const p of parts) {
+                let pontos = p.presenca ? (regraMap['presenca'] || 0) : (regraMap['ausencia'] || 0);
+                if (p.kills) pontos += (p.kills * (regraMap['kill'] || 0));
+                if (resultado === 'vitoria' && p.presenca) pontos += (regraMap['vitoria'] || 0);
+                else if (resultado === 'derrota' && p.presenca) pontos += (regraMap['derrota'] || 0);
+                insertPart.run(atividadeId, p.membro_id, p.presenca ? 1 : 0, p.kills || 0, pontos);
+            }
+        });
+        transaction(participacoes);
+        
+        res.json({ sucesso: true, id: atividadeId });
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.get('/api/ranking', requireAuth, (req, res) => {
+    try {
+        const rows = db.prepare(`
+            SELECT m.id, m.nome, m.funcao, COALESCE(SUM(p.pontos_ganhos), 0) as total_pontos 
+            FROM membros m 
+            LEFT JOIN participacao p ON m.id = p.membro_id 
+            GROUP BY m.id 
+            ORDER BY total_pontos DESC
+        `).all();
+        res.json(rows);
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.get('/api/regras', requireAuth, (req, res) => {
+    try {
+        const rows = db.prepare('SELECT * FROM pontuacao_regras ORDER BY tipo_atividade, acontecimento').all();
+        res.json(rows);
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.put('/api/regras/:id', requireAuth, (req, res) => {
+    try {
+        db.prepare('UPDATE pontuacao_regras SET pontos = ? WHERE id = ?').run(req.body.pontos, req.params.id);
+        res.json({ sucesso: true });
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.get('/api/avisos', requireAuth, (req, res) => {
+    try {
+        const rows = db.prepare('SELECT * FROM avisos ORDER BY data DESC').all();
+        res.json(rows);
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.post('/api/avisos', requireAuth, (req, res) => {
+    try {
+        db.prepare('INSERT INTO avisos (texto) VALUES (?)').run(req.body.texto);
+        res.json({ sucesso: true });
+    } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+app.listen(PORT, () => console.log(`Rodando na porta ${PORT}`));
