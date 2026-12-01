@@ -1,0 +1,176 @@
+    <script>
+        let membrosGlobais = [];
+
+        async function fazerLogin() {
+            const login = document.getElementById('login-user').value;
+            const senha = document.getElementById('login-pass').value;
+            const res = await fetch('/api/login', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({login, senha})
+            });
+            const data = await res.json();
+            if (data.sucesso) {
+                document.getElementById('tela-login').classList.add('hidden');
+                document.getElementById('painel').classList.remove('hidden');
+                carregarTudo();
+            } else {
+                document.getElementById('login-erro').innerText = data.erro;
+            }
+        }
+
+        function sair() { fetch('/api/logout', {method: 'POST'}); location.reload(); }
+
+        function mudarAba(abaId) {
+            document.querySelectorAll('.card').forEach(c => { if(c.id.startsWith('aba-')) c.classList.add('hidden'); });
+            document.querySelectorAll('.navbar button').forEach(b => b.classList.remove('active'));
+            document.getElementById(abaId).classList.remove('hidden');
+            document.getElementById('btn-' + abaId).classList.add('active');
+        }
+
+        async function buscarJogadorFF() {
+            const uid = document.getElementById('m-id').value;
+            const status = document.getElementById('api-status');
+            if(!uid) return alert('Digite o UID primeiro.');
+            status.innerText = 'Buscando dados...'; status.style.color = 'var(--text-muted)';
+            try {
+                const res = await fetch('/api/ff-player/' + uid);
+                const data = await res.json();
+                if(data.sucesso) {
+                    document.getElementById('m-nome').value = data.nome;
+                    status.innerText = `Encontrado: Nível ${data.nivel} | Rank ${data.rank}`;
+                    status.style.color = 'var(--success)';
+                } else {
+                    status.innerText = data.erro; status.style.color = 'var(--danger)';
+                }
+            } catch (e) {
+                status.innerText = 'Falha na API. Digite o nome manualmente.'; status.style.color = 'var(--danger)';
+            }
+        }
+
+        async function carregarTudo() { carregarRanking(); carregarMembros(); carregarRegras(); carregarAtividades(); carregarAvisos(); }
+
+        async function carregarRanking() {
+            const res = await fetch('/api/ranking');
+            if(res.status === 401) return sair();
+            const data = await res.json();
+            document.getElementById('lista-ranking').innerHTML = data.map((m, i) => `
+                <div class="rank-row">
+                    <div class="rank-pos">#${i+1}</div>
+                    <div class="rank-name">${m.nome} <br><span class="text-sm">${m.funcao}</span></div>
+                    <div class="rank-pts">${m.total_pontos} pts</div>
+                </div>
+            `).join('') || '<p class="text-sm">Nenhum membro no ranking.</p>';
+        }
+
+        async function carregarMembros() {
+            const res = await fetch('/api/membros');
+            membrosGlobais = await res.json();
+            document.getElementById('lista-membros').innerHTML = membrosGlobais.map(m => `
+                <div class="list-item">
+                    <div><strong>${m.nome}</strong><br><span class="text-sm">UID: ${m.id_jogo || 'N/A'} | ${m.funcao}</span></div>
+                    <button class="btn-danger" onclick="deletarMembro(${m.id})"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>
+                </div>
+            `).join('') || '<p class="text-sm">Nenhum membro cadastrado.</p>';
+            document.getElementById('lista-participantes-check').innerHTML = membrosGlobais.map(m => `
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; padding-bottom: 8px; border-bottom: 1px solid var(--border);">
+                    <input type="checkbox" id="check-mem-${m.id}" style="width:18px; height:18px; margin:0;">
+                    <label for="check-mem-${m.id}" style="flex:1; font-size:0.9rem;">${m.nome}</label>
+                    <input type="number" id="kill-mem-${m.id}" placeholder="Kills" style="width: 65px; padding: 4px; margin:0; font-size:0.8rem;" min="0" value="0">
+                </div>
+            `).join('');
+        }
+
+        async function adicionarMembro() {
+            const nome = document.getElementById('m-nome').value;
+            const id_jogo = document.getElementById('m-id').value;
+            const funcao = document.getElementById('m-funcao').value;
+            if(!nome) return alert('Nome é obrigatório');
+            await fetch('/api/membros', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nome, id_jogo, funcao}) });
+            document.getElementById('m-nome').value = ''; document.getElementById('m-id').value = ''; document.getElementById('api-status').innerText = '';
+            carregarMembros();
+        }
+
+        async function deletarMembro(id) {
+            if(!confirm('Remover este membro?')) return;
+            await fetch('/api/membros/' + id, {method: 'DELETE'});
+            carregarMembros();
+        }
+
+        async function lancarAtividade() {
+            const tipo = document.getElementById('a-tipo').value;
+            const data = document.getElementById('a-data').value;
+            const descricao = document.getElementById('a-desc').value;
+            const resultado = document.getElementById('a-resultado').value;
+            if(!data) return alert('Informe a data.');
+            const participacoes = [];
+            membrosGlobais.forEach(m => {
+                const check = document.getElementById(`check-mem-${m.id}`).checked;
+                const kills = parseInt(document.getElementById(`kill-mem-${m.id}`).value) || 0;
+                if (check) participacoes.push({ membro_id: m.id, presenca: 1, kills: kills });
+            });
+            if(participacoes.length === 0) return alert('Selecione pelo menos um participante.');
+            await fetch('/api/atividades', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo, data, descricao, resultado, participacoes}) });
+            alert('Atividade registrada!');
+            document.getElementById('a-desc').value = '';
+            carregarAtividades(); carregarRanking();
+        }
+
+        async function carregarAtividades() {
+            const res = await fetch('/api/atividades');
+            const data = await res.json();
+            document.getElementById('lista-atividades').innerHTML = data.map(a => `
+                <div class="list-item">
+                    <div><strong>${a.tipo.toUpperCase()}</strong> <span class="text-sm">${a.data.split('T')[0]}</span><br><span class="text-sm">${a.descricao || 'Sem descrição'} (${a.resultado})</span></div>
+                </div>
+            `).join('') || '<p class="text-sm">Nenhuma atividade registrada.</p>';
+        }
+
+        async function carregarRegras() {
+            const res = await fetch('/api/regras');
+            const data = await res.json();
+            document.getElementById('lista-regras').innerHTML = data.map(r => `
+                <div class="list-item">
+                    <div><strong>${r.tipo_atividade.toUpperCase()}</strong> <span class="text-sm">${r.acontecimento}</span></div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <input type="number" value="${r.pontos}" id="regra-${r.id}" style="width: 70px; padding: 6px; margin:0;">
+                        <button onclick="salvarRegra(${r.id})" class="btn-sec" style="width:auto; padding: 6px 10px;"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg></button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function salvarRegra(id) {
+            const pontos = document.getElementById(`regra-${id}`).value;
+            await fetch(`/api/regras/${id}`, { method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pontos}) });
+            alert('Regra atualizada!');
+        }
+
+        async function carregarAvisos() {
+            const res = await fetch('/api/avisos');
+            const data = await res.json();
+            document.getElementById('lista-avisos').innerHTML = data.map(a => `
+                <div class="list-item">
+                    <div>${a.texto}</div>
+                    <span class="text-sm">${new Date(a.data).toLocaleDateString('pt-BR')}</span>
+                </div>
+            `).join('') || '<p class="text-sm">Nenhum aviso publicado.</p>';
+        }
+
+        async function adicionarAviso() {
+            const texto = document.getElementById('aviso-texto').value;
+            if(!texto) return;
+            await fetch('/api/avisos', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({texto}) });
+            document.getElementById('aviso-texto').value = '';
+            carregarAvisos();
+        }
+
+        fetch('/api/me').then(r=>r.json()).then(d => {
+            if(d.logado) {
+                document.getElementById('tela-login').classList.add('hidden');
+                document.getElementById('painel').classList.remove('hidden');
+                carregarTudo();
+            }
+        });
+    </script>
+</body>
+</html>
